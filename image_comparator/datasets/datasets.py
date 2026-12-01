@@ -49,7 +49,7 @@ class TurtlesOfSMSRC(WildlifeDataset):
         self.matching_encounters_path = matching_encounters_path
 
     def download_dataset(self) -> None:
-        self.dataset_wd.get_data(self.root)
+        self.dataset_wd.get_data(self.root, force=True)
 
     def is_downloaded(self) -> bool:
         file_name = os.path.join(self.root, "metadata.csv")
