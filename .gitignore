@@ -2,6 +2,7 @@ data/
 answers.csv
 verification_data.csv
 .vscode/
+/configs/
 
 # Byte-compiled / optimized / DLL files
 __pycache__/
