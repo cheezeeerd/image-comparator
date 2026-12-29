@@ -68,6 +68,8 @@ The app shows a pair of photos: a query encounter on the left and a candidate on
 | **Toggle heads left / right** | R / F | Show other head photos of the left or right individual. |
 | **Reset** | V | Show the original pair again. |
 
+If a photo cannot be opened, check that the file is available and click **Retry** to load the same pair again. **Cancel** closes the review and keeps your saved answers.
+
 !!! tip
     Use the keyboard shortcuts Q, W, E, A and S. They make the verification much faster.
 

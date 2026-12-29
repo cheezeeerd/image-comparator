@@ -1,7 +1,10 @@
 import os
+import shutil
 import time
 import tkinter as tk
 from collections.abc import Callable
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from tkinter import messagebox, ttk
 from typing import TYPE_CHECKING, cast
 
@@ -29,10 +32,6 @@ class App:
         self.name = name
         self.closed = False
 
-        # Load the verification data
-        df = read_answers(DATA_CSV)
-        assert isinstance(df.index, pd.RangeIndex)
-
         # Load the dataset
         self.dataset.load()
         assert self.dataset.query is not None
@@ -41,17 +40,26 @@ class App:
         assert self.dataset.database is not None
         self.rules_cls = self.dataset.rules_cls
 
+        # Only enable the controls once we can resume the review.
+        try:
+            df = read_answers(DATA_CSV)
+            if df.empty or not isinstance(df.index, pd.RangeIndex):
+                raise ValueError(f"Expected a list of pairs in {DATA_CSV}.")
+            self._initialize_answers(df)
+            self._initialize_skipping()
+        except (OSError, KeyError, ValueError) as error:
+            files = f"{DATA_CSV} and {ANS_CSV}" if os.path.exists(ANS_CSV) else DATA_CSV
+            messagebox.showerror("Cannot start review", f"Please check {files}.\n\n{error}")
+            self._close()
+            return
+
         # Build UI
         self.idx = 0
         self.idx_shown = None
         self.increase = True
         self._build_ui()
         self._bind_keys()
-        self._initialize_answers(df)
-        self._check_answers(df)
-        if self.closed:
-            return
-        self._initial_load()
+        self.load_row()
         if self.closed:
             return
         self._reset_i_lr()
@@ -67,6 +75,7 @@ class App:
             self.answers = read_answers(ANS_CSV)
             self.answers["answer"] = self.answers["answer"].astype(object)
             self.answers["time"] = self.answers["time"].astype(float)
+            self._check_answers(df)
         else:
             self.answers = df.copy()
             self.answers["answer"] = None
@@ -76,22 +85,20 @@ class App:
         self.answers["index1"] = self.answers["image_id1"].apply(self.dataset.get_index_query)
         self.answers["index2"] = self.answers["image_id2"].apply(self.dataset.get_index_database)
 
+        missing = self.answers[["index1", "index2"]].isnull().any(axis=1)
+        if missing.any():
+            raise ValueError(f"Image not found for pair {missing.idxmax() + 1}. Try running the app with --download.")
+
     def _check_answers(self, df):
         # Verify the answer data
         columns1 = self.answers.columns.difference({"answer", "time", "index1", "index2"})
         columns2 = df.columns
         if set(columns1) != set(columns2) or not self.answers[columns1].equals(df[columns1]):
-            messagebox.showinfo("Info", f"File {ANS_CSV} has wrong format. It may help to delete it. The application will now close.")
-            self._close()
-
-    def _initial_load(self):
-        idx_null = self.answers[["index1", "index2"]].isnull()
-        if idx_null.any().any():
-            messagebox.showinfo("Info", "Some entries are mismatched. Try to run the app with --download.")
-        else:
-            # Load the first couple of images
-            self._initialize_skipping()
-            self.load_row()
+            raise ValueError(f"The pairs do not match {DATA_CSV}. If you received new pairs, move your old answers to a separate folder first.")
+        if not self.answers["answer"].dropna().isin([ANS_POS, ANS_NEG]).all():
+            raise ValueError("Answers must be same, different or empty.")
+        if not np.isfinite(self.answers["time"]).all():
+            raise ValueError("Missing or invalid times.")
 
     def _actions(self) -> list[tuple[str, str | None, Callable, int, int]]:
         return [
@@ -186,18 +193,40 @@ class App:
         new_size = (int(w * scale), int(h * scale))
         return img.resize(new_size, Image.Resampling.LANCZOS)
 
-    def _log_time(self) -> None:
+    def _save_progress(self, answer: str | None = None) -> bool:
         current = cast(float, self.answers.loc[self.idx, "time"])
-        elapsed = self._elapsed_since_plot()
-        self.answers.loc[self.idx, "time"] = current + elapsed
-        self._save_csv()
+        previous = self.answers.at[self.idx, "answer"]
+        self.answers.at[self.idx, "time"] = current + self._elapsed_since_plot()
+        if answer is not None:
+            self._update_answer(answer)
+        try:
+            self._save_csv()
+        except OSError as error:
+            self.answers.at[self.idx, "time"] = current
+            if answer is not None:
+                self.answers.at[self.idx, "answer"] = previous
+                # A "same" answer may also have changed the discovery graph.
+                self._initialize_skipping()
+            messagebox.showerror("Save failed", f"Could not save {ANS_CSV}. Please try again.\n\n{error}")
+            return False
+        self._reset_time()
+        return True
 
     def _reset_time(self) -> None:
         self.plot_time = time.perf_counter()
 
     def _save_csv(self) -> None:
         answers_save = self.answers.drop(["index1", "index2"], axis=1)
-        answers_save.to_csv(ANS_CSV, index=False)
+        target = Path(ANS_CSV).resolve()
+        if target.exists() and not os.access(target, os.W_OK):
+            raise PermissionError(f"{target} is read-only.")
+        # Keep the last complete save until the new file is closed on the same filesystem.
+        with TemporaryDirectory(dir=target.parent, prefix=".answers-", ignore_cleanup_errors=True) as directory:
+            temporary = Path(directory) / target.name
+            answers_save.to_csv(temporary, index=False)
+            if target.exists():
+                shutil.copymode(target, temporary)
+            os.replace(temporary, target)
 
     def _set_text(self) -> None:
         self.text_box.config(state="normal")
@@ -208,15 +237,12 @@ class App:
         self.text_box.config(state="disabled")
 
     def on_same(self, event=None) -> None:
-        self._log_time()
         self.answer(ANS_POS)
 
     def on_diff(self, event=None) -> None:
-        self._log_time()
         self.answer(ANS_NEG)
 
     def on_unknown(self, event=None) -> None:
-        self._log_time()
         self.answer(ANS_UNK)
 
     def on_toggle_left(self, event=None) -> None:
@@ -226,12 +252,12 @@ class App:
         self._toggle("r")
 
     def on_prev(self, event=None) -> None:
-        self._log_time()
-        self.prev()
+        if self._save_progress():
+            self.prev()
 
     def on_next(self, event=None) -> None:
-        self._log_time()
-        self.next()
+        if self._save_progress():
+            self.next()
 
     def on_reset(self, event=None) -> None:
         img1, img2 = self.load_images()
@@ -343,6 +369,21 @@ class App:
         self.encounter_var_r.set(f"Encounter: {row['encounter2']}")
 
     def load_row(self) -> None:
+        # Tk keeps accepting answers after a callback error, even if the previous pair is still visible.
+        while True:
+            try:
+                self._load_row()
+                return
+            except (OSError, ValueError) as error:
+                message = f"Could not display pair {self.idx + 1}.\n\n{error}\n\nCheck the photos and retry, or cancel to close the review. Your saved answers will be kept."
+                if not messagebox.askretrycancel("Cannot display pair", message, parent=self.root):
+                    self._close()
+                    return
+            except Exception:
+                self._close()
+                raise
+
+    def _load_row(self) -> None:
         # Move to the first row which should be shown. A loop and not recursion, which fails for long skips.
         while True:
             if not (0 <= self.idx < len(self.answers)):
@@ -366,7 +407,6 @@ class App:
                 self._reset_time()
                 return
 
-        self.idx_shown = self.idx
         similarity = self.answers.iloc[self.idx]["similarity_orig"]
         text = f"{self.name} image {self.idx + 1}/{len(self.answers)} - similarity {similarity:.0f}"
         answer = self.answers.iloc[self.idx]["answer"]
@@ -381,12 +421,12 @@ class App:
         self._set_text()
         self._reset_i_lr()
 
+        self.idx_shown = self.idx
         self._reset_time()
 
     def answer(self, answer) -> None:
-        self._update_answer(answer)
-        self._save_csv()
-        self.next()
+        if self._save_progress(answer):
+            self.next()
 
     def next(self) -> None:
         self.increase = True

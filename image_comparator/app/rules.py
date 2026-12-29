@@ -43,11 +43,11 @@ class QueryQueryRules:
 
     def _check(self) -> None:
         if not nx.is_forest(self.G_same):
-            raise ValueError("G_same must not have any cycles")
+            raise ValueError("The 'same' answers form a cycle.")
         mask_diff = self.answers["answer"] == ANS_NEG
-        for a, b in zip(self.identity1[mask_diff], self.identity2[mask_diff]):
+        for i, a, b in zip(self.answers.index[mask_diff], self.identity1[mask_diff], self.identity2[mask_diff]):
             if nx.has_path(self.G_same, a, b):
-                raise ValueError("Cluster contains both same and different.")
+                raise ValueError(f"Pair {i + 1} marks two individuals as different, but other answers link them as the same.")
 
     def toggle_filter(self, idx: int, position: str) -> tuple[str, str]:
         # Toggle over the images of the encounter (column in metadata, value)
