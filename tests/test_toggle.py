@@ -24,11 +24,16 @@ class TestToggle(unittest.TestCase):
         app = App.__new__(App)
         app.dataset = Mock(database=database)
         app.rules = QueryDatabaseRules(answers, Mock(), database)
+        app.answers = answers
         app.idx = 0
-        app._reset_i_lr()
-        app._show_image = Mock()
 
-        for _ in range(3):
-            app.on_toggle_right()
+        # Start at the best head unless the original match already shows it.
+        for original, order in [(3, [2, 0, 2]), (2, [0, 2, 0])]:
+            with self.subTest(original=original):
+                app.answers["index2"] = original
+                app._reset_i_lr()
+                app._show_image = Mock()
+                for _ in order:
+                    app.on_toggle_right()
 
-        self.assertEqual(app._show_image.call_args_list, [call("photo 2", "r"), call("photo 0", "r"), call("photo 2", "r")])
+                self.assertEqual(app._show_image.call_args_list, [call(f"photo {i}", "r") for i in order])

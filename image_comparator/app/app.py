@@ -284,6 +284,10 @@ class App:
         index = dataset.metadata.index.get_indexer(metadata_reduced.index)
 
         if len(index) > 0:
+            # If the best head is already on screen, show it last in the cycle.
+            original = self.answers.at[self.idx, "index1" if position == "l" else "index2"]
+            if index[0] == original:
+                i = (i + 1) % len(index)
             img = dataset[index[i]]
             self._show_image(img, position)
             self._update_i_lr(len(index), position)
