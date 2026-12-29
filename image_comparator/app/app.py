@@ -267,13 +267,19 @@ class App:
 
     def next_group(self) -> None:
         column = self.dataset.next_column
-        if column is None:
+        if column is None or not self._save_progress():
             return
-        unique_values = self.answers[column].unique()
-        i = np.where(self.answers.iloc[self.idx][column] == unique_values)[0][0]
-        i = np.mod(i + 1, len(unique_values))
-        self.idx = np.where(unique_values[i] == self.answers[column])[0][0] - 1
-        self.next()
+        # Visit groups in first appearance order, wrapping past any already decided groups.
+        groups = list(self.answers.groupby(column, sort=False, observed=True, dropna=False).indices.values())
+        current = next(i for i, group in enumerate(groups) if self.idx in group)
+        self.increase = True
+        for group in groups[current + 1 :] + groups[: current + 1]:
+            for idx in group:
+                if not self._skip_plotting(idx):
+                    self.idx = int(idx)
+                    self.load_row()
+                    return
+        self._close()
 
     def _reset_i_lr(self) -> None:
         self.i_l = 0
@@ -318,15 +324,12 @@ class App:
         if message is not None:
             messagebox.showinfo("Info", message)
 
-    def _answer_empty(self) -> bool:
-        answer = self.answers.at[self.idx, "answer"]
-        return pd.isnull(answer) or answer == ""
-
-    def _skip_plotting(self) -> bool:
+    def _skip_plotting(self, idx: int) -> bool:
         # Previous can revisit saved answers for editing. Inferred pairs stay hidden in both directions.
-        if not self._answer_empty():
+        answer = self.answers.at[idx, "answer"]
+        if pd.notna(answer) and answer != "":
             return self.increase
-        return self.rules.answer_exists(self.idx)
+        return self.rules.answer_exists(idx)
 
     def load_image_database(self, i: int | None = None) -> Image.Image:
         assert self.dataset.database is not None
@@ -392,7 +395,7 @@ class App:
                 self._close()
                 return
 
-            if not self._skip_plotting():
+            if not self._skip_plotting(self.idx):
                 img1, img2 = self.load_images()
                 if img1 is not None and img2 is not None:
                     break

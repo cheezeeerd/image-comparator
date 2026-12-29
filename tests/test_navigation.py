@@ -6,10 +6,31 @@ from unittest.mock import Mock, patch
 import pandas as pd
 
 from image_comparator.app import app
-from image_comparator.app.rules import ANS_NEG, ImageImageRules
+from image_comparator.app.rules import ANS_NEG, ANS_POS, ImageImageRules, QueryDatabaseRules
 
 
 class TestNavigation(unittest.TestCase):
+    def test_next_encounter_wraps_past_identified_encounters(self):
+        review = app.App.__new__(app.App)
+        review.dataset = Mock(next_column="encounter1")
+        review.answers = pd.DataFrame({"encounter1": [1, 2, 3, 1, 3], "identity2": ["a", "a", "b", "c", "c"], "answer": [ANS_NEG, None, ANS_POS, None, None]})
+        review.rules = QueryDatabaseRules(review.answers, None, None)
+        review.idx = 1
+        review.increase = False
+        review._save_progress = Mock(return_value=False)
+        review.load_row = Mock()
+        review.next_group()
+        self.assertEqual(review.idx, 1)
+        review.load_row.assert_not_called()
+
+        # Encounter 3 is already identified. The second candidate for encounter 1 is still open.
+        review._save_progress.return_value = True
+        review.next_group()
+        self.assertEqual(review.idx, 3)
+        review.load_row.assert_called_once()
+        review.next_group()
+        self.assertEqual(review.idx, 1)
+
     def test_resume_skips_saved_pairs_but_previous_can_edit_them(self):
         # Pairs 2 and 3 are the same two photos in reverse order. Only pair 2 has a saved answer.
         pairs = pd.DataFrame({"image_id1": [0, 1, 2, 3], "image_id2": [4, 2, 1, 4], "similarity_orig": 1})
