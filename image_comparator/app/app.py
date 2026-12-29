@@ -274,7 +274,11 @@ class App:
 
         column, value = self.rules.toggle_filter(self.idx, position)
         mask1 = dataset.metadata["label"] == "head"
-        mask2 = dataset.metadata[column] == value
+        values = dataset.metadata[column]
+        if column == "identity":
+            # read_answers loads identities as text even when the catalogue uses numbers.
+            values = values.astype("string")
+        mask2 = values == value
         metadata_reduced = dataset.metadata[mask1 & mask2]
         metadata_reduced = metadata_reduced.sort_values("score", ascending=False)
         index = dataset.metadata.index.get_indexer(metadata_reduced.index)
